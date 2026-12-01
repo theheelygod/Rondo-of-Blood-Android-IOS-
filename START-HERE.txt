@@ -1,0 +1,7 @@
+BROWSER UPLOAD ONLY
+1. Make repository private before uploading.
+2. Upload each RondoBuild23.partNN file to repository root, one commit per part.
+3. Upload build-ios-browser.yml into .github/workflows (not root).
+4. Run Build Rondo iOS Browser Upload (23) in Actions.
+The workflow reassembles and checks the original patch before building.
+The build itself has not been tested.
