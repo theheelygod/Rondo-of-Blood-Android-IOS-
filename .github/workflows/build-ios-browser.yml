@@ -1,4 +1,4 @@
-name: Build Rondo iOS Browser Upload (R5.3 Native Display Fix)
+name: Build Rondo iOS Browser Upload (R5.4 Fullscreen Window Fix)
 on:
   workflow_dispatch:
 jobs:
@@ -502,21 +502,95 @@ jobs:
           info['UILaunchScreen'] = {}
           info['UIRequiresFullScreen'] = True
           info['UIStatusBarHidden'] = True
+          info['LSSupportsOpeningDocumentsInPlace'] = True
+          info['UIFileSharingEnabled'] = True
           landscape = ['UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']
           info['UISupportedInterfaceOrientations'] = landscape
           info['UISupportedInterfaceOrientations~ipad'] = landscape
-          info['CFBundleVersion'] = '24'
+          info['CFBundleVersion'] = '25'
           p.write_bytes(plistlib.dumps(info, sort_keys=False))
           # Preserve all verification checks, but expect the new bundle version.
           p = Path('ios/verify_bundle.py')
           s = p.read_text()
           old = "info.get('CFBundleVersion') == '23'"
           assert s.count(old) == 1, 'Unexpected build-number verification'
-          s = s.replace(old, "info.get('CFBundleVersion') == '24'", 1)
+          s = s.replace(old, "info.get('CFBundleVersion') == '25'", 1)
           compile(s, str(p), 'exec')
           p.write_text(s)
-          print('Enabled native-resolution launch configuration; build 24.')
+          print('Enabled native-resolution launch configuration; build 25.')
           PYDISPLAY
+      - name: Request actual fullscreen and record display geometry
+        run: |
+          python3 - <<'PYWINDOW'
+          from pathlib import Path
+          import shutil
+          p = Path('tools/frontend/main.c')
+          s = p.read_text()
+          def replace_once(old, new):
+              global s
+              assert s.count(old) == 1, f'Unexpected R5.1 source: {old[:100]}'
+              s = s.replace(old, new, 1)
+          replace_once('    flags &= ~SDL_WINDOW_FULLSCREEN;', '    flags |= SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS;')
+          replace_once('    SDL_Renderer *ren = win ? SDL_CreateRenderer(win, NULL) : NULL;', '''#ifdef RONDO_IOS
+              if (win) {
+                  SDL_SetWindowBordered(win, false);
+                  if (!SDL_SetWindowFullscreen(win, true))
+                      SDL_Log("R5.4 fullscreen request: %s", SDL_GetError());
+                  SDL_SyncWindow(win);
+              }
+          #endif
+              SDL_Renderer *ren = win ? SDL_CreateRenderer(win, NULL) : NULL;''')
+          replace_once('static char pref_dir[1024];', '''static char pref_dir[1024];
+          #ifdef RONDO_IOS
+          /* Capture real display geometry after startup and whenever iOS resizes the window. */
+          static void rondo_display_report(SDL_Window *win, SDL_Renderer *ren)
+          {
+              int w=0,h=0,pw=0,ph=0,rw=0,rh=0,lw=0,lh=0,wx=0,wy=0;
+              SDL_Rect bounds={0}, safe={0}, viewport={0};
+              SDL_RendererLogicalPresentation mode=SDL_LOGICAL_PRESENTATION_DISABLED;
+              float sx=1.0f,sy=1.0f;
+              SDL_GetWindowPosition(win,&wx,&wy);
+              SDL_GetWindowSize(win,&w,&h);
+              SDL_GetWindowSizeInPixels(win,&pw,&ph);
+              (SDL_GetRenderOutputSize)(ren,&rw,&rh);
+              SDL_GetDisplayBounds(SDL_GetDisplayForWindow(win),&bounds);
+              SDL_GetWindowSafeArea(win,&safe);
+              SDL_GetRenderViewport(ren,&viewport);
+              SDL_GetRenderLogicalPresentation(ren,&lw,&lh,&mode);
+              SDL_GetRenderScale(ren,&sx,&sy);
+              char line[768],path[1200];
+              static char previous[768];
+              snprintf(line,sizeof line,
+                  "R5.4 display geometry\\nfullscreen=%d\\ndisplay=%d,%d %dx%d\\nwindow=%d,%d %dx%d\\nwindow pixels=%dx%d\\nrender output=%dx%d\\nsafe=%d,%d %dx%d\\nviewport=%d,%d %dx%d\\nlogical=%dx%d mode=%d scale=%.3f,%.3f\\n",
+                  !!(SDL_GetWindowFlags(win)&SDL_WINDOW_FULLSCREEN),
+                  bounds.x,bounds.y,bounds.w,bounds.h,wx,wy,w,h,pw,ph,rw,rh,
+                  safe.x,safe.y,safe.w,safe.h,viewport.x,viewport.y,viewport.w,viewport.h,
+                  lw,lh,(int)mode,sx,sy);
+              if (strcmp(previous,line)==0) return;
+              snprintf(previous,sizeof previous,"%s",line);
+              SDL_Log("%s",line);
+              snprintf(path,sizeof path,"%sdisplay-r54.txt",pref_dir);
+              SDL_SaveFile(path,line,strlen(line));
+              const char *documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
+              if (documents) {
+                  snprintf(path,sizeof path,"%sdisplay-r54.txt",documents);
+                  SDL_SaveFile(path,line,strlen(line));
+              }
+          }
+          #endif''')
+          replace_once('        SDL_RenderPresent(ren);\n\n        if (features_dir', '''#ifdef RONDO_IOS
+                  rondo_display_report(win, ren);
+          #endif
+                  SDL_RenderPresent(ren);
+
+                  if (features_dir''')
+          p.write_text(s)
+          diag=Path('r51-diagnostics'); diag.mkdir(exist_ok=True)
+          for f in ('main.c','duo_layout.h','video.c','menu.c','touch.c'):
+              src=Path('tools/frontend')/f
+              if src.is_file(): shutil.copy2(src,diag/f)
+          print('R5.4: fullscreen window requested; display-r54.txt records actual geometry.')
+          PYWINDOW
       - name: Check tools and SDK
         run: |
           xcodebuild -version
@@ -538,22 +612,22 @@ jobs:
               info = plistlib.loads(z.read('Payload/RondoRecomp.app/Info.plist'))
               assert isinstance(info.get('UILaunchScreen'), dict), 'Missing native launch screen configuration'
               assert info.get('UIRequiresFullScreen') is True, 'Fullscreen configuration missing'
-              assert info.get('CFBundleVersion') == '24', 'Old build packaged'
+              assert info.get('CFBundleVersion') == '25', 'Old build packaged'
               exe = z.read('Payload/RondoRecomp.app/RondoRecomp')
-              for marker in (b'R5.1 touch overlay active', b'launcher/piano.wav', b'ITEM', b'CRASH', b'REWIND', b'SKIP'):
+              for marker in (b'R5.4 display geometry', b'R5.1 touch overlay active', b'launcher/piano.wav', b'ITEM', b'CRASH', b'REWIND', b'SKIP'):
                   assert marker in exe, f'Incorrect compiled executable: missing {marker!r}'
           print('PASS: compiled executable contains R5.1 controls and piano integration.')
           PYIPA
-          cp build/ios/RondoRecomp-iOS-v1.9-build23-unsigned.ipa build/ios/RondoRecomp-iOS-R53-unsigned.ipa
+          cp build/ios/RondoRecomp-iOS-v1.9-build23-unsigned.ipa build/ios/RondoRecomp-iOS-R54-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: RondoRecomp-iOS-R53-unsigned
-          path: build/ios/RondoRecomp-iOS-R53-unsigned.ipa
+          name: RondoRecomp-iOS-R54-unsigned
+          path: build/ios/RondoRecomp-iOS-R54-unsigned.ipa
           if-no-files-found: error
-      - name: Upload source diagnostics if build fails
-        if: failure()
+      - name: Upload display source diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: R53-build-diagnostics
+          name: R54-build-diagnostics
           path: r51-diagnostics/
           if-no-files-found: ignore
