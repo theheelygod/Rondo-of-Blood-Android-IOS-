@@ -79,6 +79,8 @@ bool input_control_of(const Input *in, const SDL_Event *ev, bool *is_pad, int *v
 bool input_pad_event(const Input *in, const SDL_Event *ev, int *value, bool *down);
 /* The PC Engine pad for this frame, macros applied. */
 uint8_t input_game(Input *in);
+/* Merge mobile pad input before the existing macro and direction logic. */
+uint8_t input_game_touch(Input *in, uint8_t touch, bool touch_sub);
 /* Forget held macros, and buttons that would still count as a press when let go (menu
  * opened or closed, state loaded). */
 void input_cancel_macros(Input *in);

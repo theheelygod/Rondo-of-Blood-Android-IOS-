@@ -725,6 +725,13 @@ int main(int argc, char **argv)
     if (set.fullscreen && !test_mode && !showcase) flags |= SDL_WINDOW_FULLSCREEN;
     if (test_mode || showcase) flags |= SDL_WINDOW_NOT_FOCUSABLE;   /* never takes the keyboard from the player */
     bool fit = !test_mode && !showcase;   /* (the tests' windows are the size they are) */
+#if defined(RONDO_IOS)
+    if (!test_mode && !showcase) {
+        flags |= SDL_WINDOW_FULLSCREEN;
+        set.fullscreen = true;
+        fit = false;
+    }
+#endif
     if (fit) flags |= SDL_WINDOW_HIDDEN;
     SDL_Window *win = SDL_CreateWindow(title, features_dir ? 1280 : 960, 720, flags);
     if (win && fit) {   /* 960 x 720 (4:3), smaller on a screen it would not fit (fit.h) */
@@ -868,6 +875,12 @@ int main(int argc, char **argv)
     if (autotest) TLOG("process: %d\n", (int)getpid());
 #endif
     while (running) {
+#if defined(RONDO_IOS)
+        /* Restore a single physical-pixel coordinate space after any prior draw. */
+        SDL_SetRenderLogicalPresentation(ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+        SDL_SetRenderViewport(ren, NULL);
+        SDL_SetRenderScale(ren, 1.0f, 1.0f);
+#endif
         if (showcase && !showcase_tick(win, TEST_INPUT, showcase_shot, sizeof showcase_shot)) running = false;
         if (autotest_start) {          /* phases wait for the skips to finish, at any speed */
             t_start_loops++;
@@ -1029,6 +1042,12 @@ int main(int argc, char **argv)
         bool start_pressed = false, skip_pressed = false;
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+#if defined(RONDO_IOS) || defined(__ANDROID__)
+            touch_layout(ren, 1.0f, !menu.open && !test_mode && !showcase);
+            touch_set_rewind_visible(set.rewind && have_rewind && !ach_hardcore());
+            touch_set_skip_visible(!menu.open && !skipping && !test_mode && !showcase &&
+                set.skip == SKIP_START && (game_in_cinematic(&pce) || game_power_on_skippable(&pce)));
+#endif
             touch_event(&ev);
             if (ev.type == SDL_EVENT_QUIT) {
                 if (menu.updating) snprintf(menu.status, sizeof menu.status, "Wait for the update to finish.");
@@ -1132,7 +1151,12 @@ int main(int argc, char **argv)
                     if (!test_mode) settings_save(&set, settings_path);
                     break;
                 case MENU_VIDEO_CHANGED:
+                    /* iOS never uses desktop window mode. */
+#if defined(RONDO_IOS)
+                    set.fullscreen = true;
+#else
                     SDL_SetWindowFullscreen(win, set.fullscreen);
+#endif
                     set_vsync(ren, set.vsync && !test_mode);
                     if (!test_mode) settings_save(&set, settings_path);
                     break;
@@ -1192,7 +1216,12 @@ int main(int argc, char **argv)
                 if (sc == SDL_SCANCODE_ESCAPE) open_menu = true;      /* Esc always; the Menu control below */
                 else if (sc == SDL_SCANCODE_F11) {
                     set.fullscreen = !set.fullscreen;
+                    /* iOS never uses desktop window mode. */
+#if defined(RONDO_IOS)
+                    set.fullscreen = true;
+#else
                     SDL_SetWindowFullscreen(win, set.fullscreen);
+#endif
                     if (!test_mode) settings_save(&set, settings_path);
                 } else if (sc == SDL_SCANCODE_F6 || sc == SDL_SCANCODE_F7) {
                     set.slot = (set.slot + (sc == SDL_SCANCODE_F7 ? 1 : 8) - 1) % 9 + 1;
@@ -1235,10 +1264,21 @@ int main(int argc, char **argv)
                 input_cancel_macros(&in);
             }
         }
+#if defined(RONDO_IOS) || defined(__ANDROID__)
+        touch_layout(ren, 1.0f, !menu.open && !test_mode && !showcase);
+#endif
         if (!menu.open && touch_menu_pressed() && !test_mode) {
             menu_open(&menu);
             input_cancel_macros(&in);
         }
+#if defined(RONDO_IOS) || defined(__ANDROID__)
+        /* The touch edge survives even a down/up in the same event poll. */
+        if (touch_skip_pressed() && !menu.open && !skipping && !test_mode && !showcase &&
+            set.skip == SKIP_START && (game_in_cinematic(&pce) || game_power_on_skippable(&pce))) {
+            start_pressed = true;
+            skip_pressed = true;
+        }
+#endif
         if (menu.open) {
             if (menu_update(&menu, &set) == MENU_SETTINGS_CHANGED && !test_mode)   /* a control's count ended */
                 settings_save(&set, settings_path);
@@ -1252,7 +1292,12 @@ int main(int argc, char **argv)
                 if (r == MENU_ACH_CHANGED) ach_configure();
                 if (r == MENU_SETTINGS_CHANGED || r == MENU_VIDEO_CHANGED || r == MENU_LANGUAGE || r == MENU_ACH_CHANGED) {
                     if (r == MENU_VIDEO_CHANGED) {
-                        SDL_SetWindowFullscreen(win, set.fullscreen);
+                        /* iOS never uses desktop window mode. */
+#if defined(RONDO_IOS)
+                    set.fullscreen = true;
+#else
+                    SDL_SetWindowFullscreen(win, set.fullscreen);
+#endif
                         set_vsync(ren, set.vsync && !test_mode);
                     }
                     if (!test_mode) settings_save(&set, settings_path);
@@ -1325,7 +1370,7 @@ int main(int argc, char **argv)
                 skip_intro = !game_in_cinematic(&pce);
                 if (features_dir) { t_cine_start = (long)pce.frame; t_cine_ns = SDL_GetTicksNS(); }
             }
-            rewinding = set.rewind && have_rewind && !skipping && !test_mode && !hardcore && input_rewind_held(&in);
+            rewinding = set.rewind && have_rewind && !skipping && !test_mode && !hardcore && (input_rewind_held(&in) || touch_rewind_held());
             if (autotest) {
                 uint64_t f = pce.frame;
                 char path[1200];
@@ -1403,14 +1448,14 @@ int main(int argc, char **argv)
                     rewind_held_frames = 0;
                     input_cancel_macros(&in);
                 }
-                uint8_t pad = features_dir ? capture_pad((int)pce.frame) : test_mode ? 0 : (uint8_t)(input_game(&in) | touch_pad());
+                uint8_t pad = features_dir ? capture_pad((int)pce.frame) : test_mode ? 0 : input_game_touch(&in, touch_take_pad(), touch_take_item());
                 if (hold_input && !features_dir) { /* until everything is let go */
                     if (pad) pad = 0;
                     else hold_input = false;
                 }
                 if (press_start)                   /* the game's own skip: a new START every 8 frames */
                     pad = game_power_on_skippable(&pce) && (pce.frame & 7) < 4 ? PAD_RUN : 0;
-                pad = moves_pad(&moves, &pce, &move_opts, pad, !test_mode && !hold_input && input_attack_held(&in));
+                pad = moves_pad(&moves, &pce, &move_opts, pad, !test_mode && !hold_input && (input_attack_held(&in) || (touch_pad() & PAD_II)));
                 pad = pause_menu_pad(&pause_menu, &pce, pad, !test_mode && !features_dir);
                 pce.pad = pad;
                 run_frame();
@@ -1754,14 +1799,26 @@ int main(int argc, char **argv)
             draw_banner(ren, pause_menu.sel == 0 ? "> CONTINUE" : pause_menu.sel == 1 ? "> SAVE & END" : "> PLAYER CHANGE", true);
         if (!menu.open && !skipping && set.skip == SKIP_START &&
             (game_in_cinematic(&pce) || game_power_on_skippable(&pce))) {
+#if defined(RONDO_IOS) || defined(__ANDROID__)
+            /* Mobile draws an actual touch target below, not a keyboard prompt. */
+            if (test_mode || showcase) {
+#endif
             char skip_line[64];
             snprintf(skip_line, sizeof skip_line, "%s: skip",
                      input_pad_last(&in) ? bind_pad_name(set.bind_pad[ACT_PAUSE]) : bind_key_name(set.bind_key[ACT_PAUSE]));
             draw_banner(ren, skip_line, true);
+#if defined(RONDO_IOS) || defined(__ANDROID__)
+            }
+#endif
         }
         if (menu.open) menu_draw(&menu, &set, ren);
 #if defined(RONDO_IOS) || defined(__ANDROID__)
-        else if (!menu_on_start_screen(&menu)) touch_draw(ren, 1.0f);
+        else if (!menu_on_start_screen(&menu) && !test_mode && !showcase) {
+            touch_set_rewind_visible(set.rewind && have_rewind && !ach_hardcore());
+            touch_set_skip_visible(!skipping && set.skip == SKIP_START &&
+                (game_in_cinematic(&pce) || game_power_on_skippable(&pce)));
+            touch_draw(ren, 1.0f);
+        }
 #endif
         ach_draw(ren);                        /* unlocks, leaderboards: over everything */
         if (t_upd_shot_path[0]) {             /* --autotest-update: this frame */

@@ -1,27 +1,7 @@
-RONDORECOMP — ADAPTIVE iOS LAYOUT PATCH
+RondoRecomp iOS — Touch controls and cinematic skip r5
 
-Source patch for the recovered v1.9 iOS project. No game files or signed IPA included.
+Copy the five files in tools/frontend/ to the same paths in your existing repository. Commit together, rebuild the IPA using your existing iOS GitHub Actions workflow, sign and install. This supersedes r4 (and retains its display and cinematic skip source changes); do not apply older touch patches afterward. This is not a complete project or signed IPA. Other assets and iOS configuration are unchanged.
 
-1. Extract this ZIP to a separate directory.
-2. Run from your RondoRecomp repository root:
-   Windows: py "PATH_TO_EXTRACTED_PATCH/apply_layout.py" .
-   macOS:   python3 "PATH_TO_EXTRACTED_PATCH/apply_layout.py" .
-3. Commit the three changed source files:
-   tools/frontend/main.c
-   tools/frontend/touch.c
-   tools/frontend/touch.h
-   Keep .pre-adaptive-layout backups local; do not commit them.
-4. Run your existing GitHub Actions "Build unsigned iPhone IPA" workflow.
-5. Download the resulting IPA, sign and install as usual.
+Mobile controls: UP/DN/LT/RT move; JUMP = I, ATTACK = II, ITEM = existing sub-weapon macro (Up + II, including release of held Attack when necessary), CRASH = Select, PAUSE = Run. Rewind: hold REWIND to go backward and release to resume. It appears only when rewind is enabled and available, and is hidden in RetroAchievements hardcore mode or during the SKIP prompt. The cinematic SKIP button remains available when the game recognizes a manually skippable scene. Fast taps on the gameplay buttons are buffered; Crash is held for at least four emulated frames. The existing keyboard and controller paths are retained.
 
-Changes: safe-area anchored controls, circular touch targets match drawing,
-centered and fitted MENU and button labels, adaptive size and spacing,
-full-screen iOS startup without desktop window fitting. Retains existing aspect
-ratio settings (use Fit scaling, rather than Stretch, to avoid distortion).
-Does not replace build scripts, game files, launcher assets, or audio fixes.
-
-Testing: checked layout bounds and non-overlap numerically for seven sample
-landscape layouts, and verified patch applies to the original source and is
-idempotent. No Xcode/iOS compilation or device tests performed here.
-On-device check: rotate landscape both directions, press all buttons and hold
-movement + jump simultaneously, open/close Menu, check both logo and gameplay.
+Test: after rebuilding, start a level, obtain a sub-weapon and sufficient hearts, tap ITEM, tap CRASH, hold and release REWIND, hold movement while attacking, then check pause, menu and cinematic SKIP. Confirm no stuck inputs when opening the menu or backgrounding the app. Test both landscape orientations and a second iPhone. Geometry and glyph checks were run; iOS compilation and actual gameplay have not been verified here.

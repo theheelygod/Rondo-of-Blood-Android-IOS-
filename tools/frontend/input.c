@@ -211,10 +211,10 @@ static void push(Input *in, uint8_t set, uint8_t clear, int frames)
     if (in->q_len < 6) in->q[in->q_len++] = (MacroStep){set, clear, frames};
 }
 
-uint8_t input_game(Input *in)
+uint8_t input_game_touch(Input *in, uint8_t touch, bool touch_sub)
 {
     const bool *k = keys_held();
-    uint8_t m = 0;
+    uint8_t m = touch;
     bool sub = false, flip = false;
     if (k[SDL_SCANCODE_UP]) m |= PAD_UP;
     if (k[SDL_SCANCODE_DOWN]) m |= PAD_DOWN;
@@ -229,7 +229,7 @@ uint8_t input_game(Input *in)
     if (input_held(in, ACT_ATTACK)) m |= PAD_II;
     if (input_held(in, ACT_CRASH)) m |= PAD_SELECT;
     if (input_held(in, ACT_PAUSE)) m |= PAD_RUN;
-    sub = input_held(in, ACT_SUB);
+    sub = input_held(in, ACT_SUB) || touch_sub;
     flip = input_held(in, ACT_FLIP);
     for (int i = 0; i < 8; i++) {   /* moving: the d-pad and the left stick */
         SDL_Gamepad *g = in->pads[i];
@@ -278,6 +278,8 @@ uint8_t input_game(Input *in)
     in->last_out = m;
     return m;
 }
+
+uint8_t input_game(Input *in) { return input_game_touch(in, 0, false); }
 
 bool input_run_held(const Input *in) { return input_held(in, ACT_RUN); }
 
