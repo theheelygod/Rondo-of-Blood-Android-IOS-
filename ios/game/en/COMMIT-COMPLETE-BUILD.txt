@@ -1,0 +1,8 @@
+BUILD 23 — PRIVATE SOURCE OVERLAY
+Extract the contents into the root of your existing repository (the folder containing .git, ios, tools and CMakeLists.txt). Replace existing files. This is not a standalone project. Do not upload proprietary game assets to a public repository or distribute the resulting app.
+Commit and push all changes, including the hidden .github/workflows folder. Git may ignore game assets; force-add them explicitly:
+  git add .github/workflows/build-ios.yml ios tools/frontend
+  git add -f ios/game/en ios/launcher
+  git commit -m "Build 23 complete iOS launcher and game"
+  git push
+On GitHub Actions choose Build Rondo iOS Complete (23), then Run workflow. Only download the artifact whose name contains build23. The workflow uses macos-15, the same runner label as the original build, without requiring a particular Xcode install path. It verifies all 22 disc files, launcher assets, icons, framework and executable markers before upload. The resulting IPA is unsigned; sign the app and its framework with your usual sideloading method. Source asset checks are not runtime tests. iOS compilation and device testing have not been performed here.
