@@ -32,8 +32,8 @@ target_include_directories(RondoRecomp PRIVATE ${ROOT}/ios/deps/include ${ROOT}/
 target_compile_definitions(RondoRecomp PRIVATE RONDO_IOS=1)
 target_link_libraries(RondoRecomp PRIVATE pce rondogen rcheevos SDL3::SDL3 "-framework Foundation" "-framework UIKit" "-framework AudioToolbox" "-framework AVFoundation" "-framework GameController" "-framework Metal" "-framework QuartzCore")
 set_target_properties(RondoRecomp PROPERTIES MACOSX_BUNDLE_INFO_PLIST "${ROOT}/ios/Info.plist.in" XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.theheelygod.rondo" XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2" XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO" XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "15.0")
-# The packaging script stages the game, asset catalog and embedded framework.
-set_target_properties(RondoRecomp PROPERTIES
-  XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks"
-  XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon")
-target_link_options(RondoRecomp PRIVATE "-Wl,-headerpad_max_install_names")
+set(ASSETS ${ROOT}/ios/Assets.xcassets)
+set_source_files_properties(${ASSETS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+target_sources(RondoRecomp PRIVATE ${ASSETS})
+# The packaging script copies disc and launcher assets directly into the app bundle.
+set_target_properties(RondoRecomp PROPERTIES XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks")

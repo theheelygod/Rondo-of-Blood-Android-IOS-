@@ -2,52 +2,58 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 DEPS="$ROOT/ios/deps"; BUILD="$ROOT/build/ios"; mkdir -p "$DEPS" "$BUILD"
-if [ ! -f "$DEPS/SDL3.xcframework/ios-arm64/SDL3.framework/SDL3" ]; then
+if [ ! -d "$DEPS/SDL3.xcframework" ]; then
  curl -fL https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.dmg -o "$DEPS/SDL3.dmg"
- MOUNT=$(mktemp -d)
- hdiutil attach "$DEPS/SDL3.dmg" -nobrowse -mountpoint "$MOUNT"
- trap 'hdiutil detach "$MOUNT" || true; rmdir "$MOUNT" || true' EXIT
- cp -R "$MOUNT/SDL3.xcframework" "$DEPS/"
- hdiutil detach "$MOUNT"; rmdir "$MOUNT"; trap - EXIT
+ MOUNT=$(hdiutil attach "$DEPS/SDL3.dmg" -nobrowse | tail -1 | sed 's|^.*\(/Volumes/.*\)$|\1|')
+ cp -R "$MOUNT/SDL3.xcframework" "$DEPS/"; hdiutil detach "$MOUNT"
 fi
-FRAME="$DEPS/SDL3.xcframework/ios-arm64/SDL3.framework"
+# SDL's framework exposes SDL.h directly from Headers, while RondoRecomp uses
+# the portable <SDL3/SDL.h> include spelling. Mirror the framework headers into
+# that conventional layout so Xcode and non-framework builds resolve the same path.
 mkdir -p "$DEPS/include/SDL3"
-cp -R "$FRAME/Headers/"* "$DEPS/include/SDL3/"
+cp -R "$DEPS/SDL3.xcframework/ios-arm64/SDL3.framework/Headers/"* "$DEPS/include/SDL3/"
+python3 "$ROOT/ios/verify_bundle.py" "$ROOT/ios"
+python3 "$ROOT/ios/prepare_audio.py"
+rm -rf "$BUILD/CMakeCache.txt" "$BUILD/CMakeFiles"
 cmake -S "$ROOT/ios" -B "$BUILD" -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64
 cmake --build "$BUILD" --config Release --target RondoRecomp -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
-BUILT=$(find "$BUILD" -type d -name RondoRecomp.app ! -path '*/Payload/*' | head -1); test -n "$BUILT"
-rm -rf "$BUILD/Payload"; mkdir -p "$BUILD/Payload"
-APP="$BUILD/Payload/RondoRecomp.app"; ditto "$BUILT" "$APP"
+APP=$(find "$BUILD" -type d -name RondoRecomp.app | head -1); test -n "$APP"
+rm -rf "$BUILD/Payload"; mkdir -p "$BUILD/Payload"; cp -R "$APP" "$BUILD/Payload/"
+APP="$BUILD/Payload/RondoRecomp.app"
 mkdir -p "$APP/Frameworks"
-ditto "$FRAME" "$APP/Frameworks/SDL3.framework"
-# Remove development-only files from the embedded iOS framework.
-rm -rf "$APP/Frameworks/SDL3.framework/Headers" "$APP/Frameworks/SDL3.framework/Modules" "$APP/Frameworks/SDL3.framework/_CodeSignature"
-BIN="$APP/RondoRecomp"
-RPATH='@executable_path/Frameworks'
-if ! otool -l "$BIN" | grep -Fq "path $RPATH (offset"; then
- install_name_tool -add_rpath "$RPATH" "$BIN"
-fi
-# Remove build-machine-only SDL lookup paths, if CMake inserted any.
-otool -l "$BIN" | awk '/cmd LC_RPATH/{p=1;next} p && /path /{print $2;p=0}' | while IFS= read -r path; do
- case "$path" in /*/SDL3.xcframework/ios-arm64) install_name_tool -delete_rpath "$path" "$BIN";; esac
+cp -R "$DEPS/SDL3.xcframework/ios-arm64/SDL3.framework" "$APP/Frameworks/"
+# Preserve exact resource directories even if Xcode flattens resource paths.
+mkdir -p "$APP/game/en" "$APP/launcher"
+cp "$ROOT/ios/game/en/"* "$APP/game/en/"
+cp "$ROOT/ios/launcher/background.png" "$ROOT/ios/launcher/moon.png" "$APP/launcher/"
+cp "$ROOT/ios/launcher/piano.wav" "$APP/launcher/"
+# Explicitly package the original Richter-and-moon icon for iPhone and iPad.
+ICON="$ROOT/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+for spec in '120 AppIcon60x60@2x' '180 AppIcon60x60@3x' '152 AppIcon76x76@2x' '167 AppIcon83.5x83.5@2x'; do
+ set -- $spec
+ sips -z "$1" "$1" "$ICON" --out "$APP/$2.png" >/dev/null
+ test -s "$APP/$2.png"
 done
-# Keep the existing icon design; compile it for iPhone and iPad.
-xcrun actool "$ROOT/ios/Assets.xcassets" --compile "$APP" --platform iphoneos --minimum-deployment-target 15.0 --target-device iphone --target-device ipad --app-icon AppIcon --output-partial-info-plist "$BUILD/icon-info.plist"
-python3 - "$APP/Info.plist" "$BUILD/icon-info.plist" <<'PLIST'
-import plistlib,sys
-p=plistlib.load(open(sys.argv[1],'rb')); p.update(plistlib.load(open(sys.argv[2],'rb')))
-p['CFBundleShortVersionString']='1.9.1'; p['CFBundleVersion']='20'
-with open(sys.argv[1],'wb') as f: plistlib.dump(p,f)
-PLIST
-# Explicitly stage the complete disc, converting OGG to CD-DA PCM WAV.
-rm -rf "$APP/game"
-python3 "$ROOT/ios/package_game.py" "$ROOT/ios/game" "$APP/game"
+python3 - "$APP/Info.plist" <<'PYICON'
+import plistlib, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+info = plistlib.loads(p.read_bytes())
+info['CFBundleIcons'] = {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60'], 'UIPrerenderedIcon': True}}
+info['CFBundleIcons~ipad'] = {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60', 'AppIcon76x76', 'AppIcon83.5x83.5'], 'UIPrerenderedIcon': True}}
+info.pop('CFBundleIconName', None)
+p.write_bytes(plistlib.dumps(info))
+PYICON
+test -f "$APP/game/en/Rondo of Blood (Virtual Console).cue"
 test -f "$APP/Frameworks/SDL3.framework/SDL3"
-test -f "$APP/Assets.car"
-otool -L "$BIN" | grep -F '@rpath/SDL3.framework/SDL3'
-otool -l "$BIN" | grep -F "path $RPATH (offset"
-# Remove stale signatures; the sideloading service must sign the app and framework.
-rm -rf "$APP/_CodeSignature"; rm -f "$APP/embedded.mobileprovision"
-OUT="$BUILD/RondoRecomp-iOS-v1.9.1-unsigned.ipa"
-rm -f "$OUT"
-ditto -c -k --keepParent "$BUILD/Payload" "$OUT"
+if ! otool -l "$APP/RondoRecomp" | grep -Fq '@executable_path/Frameworks'; then
+ install_name_tool -add_rpath '@executable_path/Frameworks' "$APP/RondoRecomp"
+fi
+# Ensure the executable loads the embedded iOS framework, not a build-machine path.
+SDL_LOAD=$(otool -L "$APP/RondoRecomp" | awk '/SDL3\.framework\/SDL3/ {print $1; exit}')
+test -n "$SDL_LOAD"
+if [ "$SDL_LOAD" != '@rpath/SDL3.framework/SDL3' ]; then
+ install_name_tool -change "$SDL_LOAD" '@rpath/SDL3.framework/SDL3' "$APP/RondoRecomp"
+fi
+python3 "$ROOT/ios/verify_bundle.py" "$APP" app
+ditto -c -k --sequesterRsrc --keepParent "$BUILD/Payload" "$BUILD/RondoRecomp-iOS-v1.9-build23-unsigned.ipa"
