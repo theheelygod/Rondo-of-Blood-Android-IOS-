@@ -1,0 +1,24 @@
+# Game data and everything derived from it stays local
+work/
+*.iso
+*.bin
+*.wav
+*.cue
+*.chd
+*.pce
+*.zip
+*.rar
+*.7z
+*.img
+*.ccd
+*.sub
+*.ico
+icon.png
+
+# Build output
+build/
+__pycache__/
+*.pyc
+
+# Release output
+dist/
