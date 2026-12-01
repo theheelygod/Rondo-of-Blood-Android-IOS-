@@ -1,4 +1,4 @@
-name: Build unsigned iPhone IPA
+name: Build Rondo iOS Complete (23)
 on: { workflow_dispatch: {} }
 jobs:
   ipa:
