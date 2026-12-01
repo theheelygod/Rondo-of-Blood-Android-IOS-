@@ -1,4 +1,4 @@
-name: Build Rondo iOS Browser Upload (R5.5 Native Duo SDK)
+name: Build Rondo iOS Browser Upload (R5.6 Compact Display Test)
 on:
   workflow_dispatch:
 jobs:
@@ -507,17 +507,17 @@ jobs:
           landscape = ['UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight']
           info['UISupportedInterfaceOrientations'] = landscape
           info['UISupportedInterfaceOrientations~ipad'] = landscape
-          info['CFBundleVersion'] = '26'
+          info['CFBundleVersion'] = '27'
           p.write_bytes(plistlib.dumps(info, sort_keys=False))
           # Preserve all verification checks, but expect the new bundle version.
           p = Path('ios/verify_bundle.py')
           s = p.read_text()
           old = "info.get('CFBundleVersion') == '23'"
           assert s.count(old) == 1, 'Unexpected build-number verification'
-          s = s.replace(old, "info.get('CFBundleVersion') == '26'", 1)
+          s = s.replace(old, "info.get('CFBundleVersion') == '27'", 1)
           compile(s, str(p), 'exec')
           p.write_text(s)
-          print('Enabled native-resolution launch configuration; build 26.')
+          print('Enabled native-resolution launch configuration; build 27.')
           PYDISPLAY
       - name: Request actual fullscreen and record display geometry
         run: |
@@ -535,7 +535,7 @@ jobs:
               if (win) {
                   SDL_SetWindowBordered(win, false);
                   if (!SDL_SetWindowFullscreen(win, true))
-                      SDL_Log("R5.5 fullscreen request: %s", SDL_GetError());
+                      SDL_Log("R5.6 fullscreen request: %s", SDL_GetError());
                   SDL_SyncWindow(win);
               }
           #endif
@@ -561,7 +561,7 @@ jobs:
               char line[768],path[1200];
               static char previous[768];
               snprintf(line,sizeof line,
-                  "R5.5 display geometry\\nfullscreen=%d\\ndisplay=%d,%d %dx%d\\nwindow=%d,%d %dx%d\\nwindow pixels=%dx%d\\nrender output=%dx%d\\nsafe=%d,%d %dx%d\\nviewport=%d,%d %dx%d\\nlogical=%dx%d mode=%d scale=%.3f,%.3f\\n",
+                  "R5.6 display geometry\\nfullscreen=%d\\ndisplay=%d,%d %dx%d\\nwindow=%d,%d %dx%d\\nwindow pixels=%dx%d\\nrender output=%dx%d\\nsafe=%d,%d %dx%d\\nviewport=%d,%d %dx%d\\nlogical=%dx%d mode=%d scale=%.3f,%.3f\\n",
                   !!(SDL_GetWindowFlags(win)&SDL_WINDOW_FULLSCREEN),
                   bounds.x,bounds.y,bounds.w,bounds.h,wx,wy,w,h,pw,ph,rw,rh,
                   safe.x,safe.y,safe.w,safe.h,viewport.x,viewport.y,viewport.w,viewport.h,
@@ -569,11 +569,11 @@ jobs:
               if (strcmp(previous,line)==0) return;
               snprintf(previous,sizeof previous,"%s",line);
               SDL_Log("%s",line);
-              snprintf(path,sizeof path,"%sdisplay-r55.txt",pref_dir);
+              snprintf(path,sizeof path,"%sdisplay-r56.txt",pref_dir);
               SDL_SaveFile(path,line,strlen(line));
               const char *documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
               if (documents) {
-                  snprintf(path,sizeof path,"%sdisplay-r55.txt",documents);
+                  snprintf(path,sizeof path,"%sdisplay-r56.txt",documents);
                   SDL_SaveFile(path,line,strlen(line));
               }
           }
@@ -589,8 +589,59 @@ jobs:
           for f in ('main.c','duo_layout.h','video.c','menu.c','touch.c'):
               src=Path('tools/frontend')/f
               if src.is_file(): shutil.copy2(src,diag/f)
-          print('R5.5: fullscreen window requested; display-r55.txt records actual geometry.')
+          print('R5.6: fullscreen window requested; display-r56.txt records actual geometry.')
           PYWINDOW
+      - name: Apply compact-panel safe-area experiment
+        run: |
+          python3 - <<'PYCOMPACT'
+          from pathlib import Path
+          import shutil
+          root = Path('tools/frontend')
+          diag = Path('r51-diagnostics')
+          header = root / 'rondo_compact_safe.h'
+          header.write_text(r'''#ifndef RONDO_COMPACT_SAFE_H
+          #define RONDO_COMPACT_SAFE_H
+          #include <SDL3/SDL.h>
+          /* The compact display reports smaller point bounds than its SDL window.
+           * Restrict the layout only for the observed compact-panel geometry and
+           * only when both window dimensions materially exceed those bounds. */
+          static inline bool rondo_compact_safe(SDL_Window *win, SDL_Rect *safe)
+          {
+              bool ok = SDL_GetWindowSafeArea(win, safe);
+          #ifdef RONDO_IOS
+              int w=0,h=0;
+              SDL_Rect d={0};
+              if (!ok || !safe || !SDL_GetWindowSize(win,&w,&h) ||
+                  !SDL_GetDisplayBounds(SDL_GetDisplayForWindow(win),&d)) return ok;
+              int short_side=SDL_min(d.w,d.h), long_side=SDL_max(d.w,d.h);
+              if (short_side < 450 || short_side > 480 || long_side < 660 || long_side > 695 ||
+                  d.w<=0 || d.h<=0 || w<d.w*1.15f || h<d.h*1.15f ||
+                  ((w>h)!=(d.w>d.h))) return ok;
+              SDL_Rect compact={0,0,d.w,d.h}, clipped={0};
+              if (SDL_GetRectIntersection(safe,&compact,&clipped)) {
+                  *safe=clipped;
+              }
+          #endif
+              return ok;
+          }
+          #endif
+          ''')
+          changed=[]
+          # Both the main UI/game layout and touch overlay must use the same safe area.
+          for name in ('duo_layout.h','touch.c','video.c','menu.c'):
+              path=root/name
+              if not path.exists(): continue
+              src=path.read_text()
+              if 'SDL_GetWindowSafeArea(' not in src: continue
+              shutil.copy2(path,diag/('before-r56-'+name))
+              src='#include "rondo_compact_safe.h"\n'+src.replace('SDL_GetWindowSafeArea(', 'rondo_compact_safe(')
+              path.write_text(src)
+              shutil.copy2(path,diag/name)
+              changed.append(name)
+          assert 'duo_layout.h' in changed and 'touch.c' in changed, 'Expected layout and touch safe-area calls were not found; refusing partial patch.'
+          shutil.copy2(header,diag/header.name)
+          print('R5.6 compact safe-area consumers:', ', '.join(changed))
+          PYCOMPACT
       - name: Check tools and SDK
         run: |
           xcodebuild -version
@@ -618,7 +669,7 @@ jobs:
               info = plistlib.loads(z.read('Payload/RondoRecomp.app/Info.plist'))
               assert isinstance(info.get('UILaunchScreen'), dict), 'Missing native launch screen configuration'
               assert info.get('UIRequiresFullScreen') is True, 'Fullscreen configuration missing'
-              assert info.get('CFBundleVersion') == '26', 'Old build packaged'
+              assert info.get('CFBundleVersion') == '27', 'Old build packaged'
               exe = z.read('Payload/RondoRecomp.app/RondoRecomp')
               with tempfile.TemporaryDirectory() as tmp:
                   binary = Path(tmp) / 'RondoRecomp'
@@ -627,20 +678,20 @@ jobs:
                   print(report)
                   versions = re.findall(r'^\s*sdk\s+(\d+(?:\.\d+)*)\s*$', report, re.M)
                   assert versions and all(tuple(map(int, v.split('.'))) >= (27, 1) for v in versions), 'Executable was not linked with iOS SDK 27.1 or later'
-              for marker in (b'R5.5 display geometry', b'R5.1 touch overlay active', b'launcher/piano.wav', b'ITEM', b'CRASH', b'REWIND', b'SKIP'):
+              for marker in (b'R5.6 display geometry', b'R5.1 touch overlay active', b'launcher/piano.wav', b'ITEM', b'CRASH', b'REWIND', b'SKIP'):
                   assert marker in exe, f'Incorrect compiled executable: missing {marker!r}'
           print('PASS: compiled executable contains R5.1 controls and piano integration.')
           PYIPA
-          cp build/ios/RondoRecomp-iOS-v1.9-build23-unsigned.ipa build/ios/RondoRecomp-iOS-R55-unsigned.ipa
+          cp build/ios/RondoRecomp-iOS-v1.9-build23-unsigned.ipa build/ios/RondoRecomp-iOS-R56-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: RondoRecomp-iOS-R55-unsigned
-          path: build/ios/RondoRecomp-iOS-R55-unsigned.ipa
+          name: RondoRecomp-iOS-R56-unsigned
+          path: build/ios/RondoRecomp-iOS-R56-unsigned.ipa
           if-no-files-found: error
       - name: Upload display source diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: R55-build-diagnostics
+          name: R56-build-diagnostics
           path: r51-diagnostics/
           if-no-files-found: ignore
