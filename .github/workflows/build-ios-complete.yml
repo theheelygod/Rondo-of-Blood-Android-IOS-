@@ -1,0 +1,15 @@
+
+name: Build Rondo iOS Complete (23)
+on: { workflow_dispatch: {} }
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install cmake ffmpeg
+      - run: chmod +x ios/build_unsigned_ipa.sh && ios/build_unsigned_ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RondoRecomp-iOS-v1.9.1-unsigned
+          path: build/ios/RondoRecomp-iOS-v1.9.1-unsigned.ipa
+          if-no-files-found: error
